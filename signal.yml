@@ -1,0 +1,38 @@
+name: XAUUSD signal check
+
+on:
+  schedule:
+    # Five minutes past every hour, Monday to Friday (UTC)
+    - cron: "5 * * * 1-5"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Only send a test Telegram message"
+        type: boolean
+        default: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run the bot
+        env:
+          TWELVE_DATA_KEY: ${{ secrets.TWELVE_DATA_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # Optional: add these under Settings > Secrets and variables > Actions > Variables
+          ACCOUNT_BALANCE: ${{ vars.ACCOUNT_BALANCE }}
+          RISK_PERCENT: ${{ vars.RISK_PERCENT }}
+          START_HOUR: ${{ vars.START_HOUR }}
+          END_HOUR: ${{ vars.END_HOUR }}
+        run: |
+          if [ "${{ inputs.test }}" = "true" ]; then
+            python bot.py --test
+          else
+            python bot.py
+          fi

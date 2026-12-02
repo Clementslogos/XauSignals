@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111418">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>XAU Paper Bot</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#14171c;--mute:#667085;--line:#e4e7ec;--up:#0f9d58;--dn:#d93025;--gold:#b8860b;--accent:#1a56db}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1013;--card:#171a1f;--ink:#eef0f3;--mute:#98a2b3;--line:#262b33;--up:#34c97a;--dn:#ff6b5e;--gold:#e0b341;--accent:#6ea0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:0 14px calc(40px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 0 6px}
+h1{font-size:18px;margin:0}
+h1 span{color:var(--gold)}
+.sub{color:var(--mute);font-size:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
+.card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:0 0 8px;font-weight:600}
+.row{display:flex;justify-content:space-between;gap:10px;padding:4px 0}
+.row b{font-variant-numeric:tabular-nums}
+.big{font-size:22px;font-weight:700}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid currentColor}
+.banner{border-radius:12px;padding:10px 12px;margin:10px 0;font-size:13px}
+.warn{background:#fff4d6;color:#6b4e00;border:1px solid #f0d58a}
+.err{background:#fde8e6;color:#8a1c12;border:1px solid #f3b4ae}
+.sig{border-width:2px}
+.sig.buy{border-color:var(--up)}.sig.sell{border-color:var(--dn)}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:8px 12px}
+button.p{background:var(--accent);color:#fff;border-color:var(--accent)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{display:block;font-size:12px;color:var(--mute)}
+input,select{width:100%;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.t{font-size:13px;border-top:1px solid var(--line);padding:8px 0}
+.t:first-of-type{border-top:0}
+svg{width:100%;height:70px;display:block}
+details summary{cursor:pointer;font-weight:600}
+.note{font-size:12px;color:var(--mute)}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>XAU <span>Paper Bot</span></h1><div class="sub" id="status">Loading…</div></div>
+  <div class="btns"><button id="install" hidden>Install</button><button id="refresh">Refresh</button></div>
+</header>
+
+<div id="banners"></div>
+<div id="live"></div>
+
+<div class="card"><h2>Paper account</h2><div id="acct"></div><svg id="curve" viewBox="0 0 300 70" preserveAspectRatio="none"></svg></div>
+<div class="card"><h2>Recent paper trades</h2><div id="trades"></div></div>
+
+<div class="card">
+  <details>
+    <summary>Settings</summary>
+    <div class="grid" id="form" style="margin-top:12px"></div>
+    <p class="note">Data: free Twelve Data API key (twelvedata.com) for live XAU/USD candles. Leave empty for a clearly-labelled demo using made-up prices. The key is stored only in this browser.</p>
+    <div class="btns"><button class="p" id="save">Save &amp; reload</button><button id="alerts">Enable alerts</button></div>
+  </details>
+</div>
+<p class="note">Paper trading only. Nothing here connects to a broker or places real trades. Results from this simplified simulation (constant spread, fills at the next bar open, stop-loss assumed first if both levels hit in one bar) will not match a real account exactly. Not financial advice.</p>
+
+<script>
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+window.addEventListener('error',e=>{const s=document.getElementById('status');if(s)s.textContent='Error: '+e.message;});
+// ENGINE_START
+function emaArr(v,p){const k=2/(p+1),o=new Array(v.length).fill(NaN);if(v.length<p)return o;let prev=0;for(let i=0;i<p;i++)prev+=v[i];prev/=p;o[p-1]=prev;for(let i=p;i<v.length;i++){prev=v[i]*k+prev*(1-k);o[i]=prev;}return o;}
+function rsiArr(c,p){const o=new Array(c.length).fill(NaN);if(c.length<=p)return o;let ag=0,al=0;for(let i=1;i<=p;i++){const d=c[i]-c[i-1];if(d>=0)ag+=d;else al-=d;}ag/=p;al/=p;o[p]=al===0?100:100-100/(1+ag/al);for(let i=p+1;i<c.length;i++){const d=c[i]-c[i-1];ag=(ag*(p-1)+Math.max(d,0))/p;al=(al*(p-1)+Math.max(-d,0))/p;o[i]=al===0?100:100-100/(1+ag/al);}return o;}
+function atrArr(h,l,c,p){const n=c.length,o=new Array(n).fill(NaN);if(n<=p)return o;const tr=[h[0]-l[0]];for(let i=1;i<n;i++)tr.push(Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1])));let a=0;for(let i=1;i<=p;i++)a+=tr[i];a/=p;o[p]=a;for(let i=p+1;i<n;i++){a=(a*(p-1)+tr[i])/p;o[i]=a;}return o;}
+
+function simulate(cs,cfg,tfMs){
+  const n=cs.length,minBars=Math.max(cfg.slow,cfg.rsi,cfg.atr)+2;
+  const out={trades:[],open:null,signal:null,balance:cfg.balance,curve:[cfg.balance],ctx:null};
+  if(n<minBars)return out;
+  const cl=cs.map(x=>x.c),hi=cs.map(x=>x.h),lo=cs.map(x=>x.l);
+  const f=emaArr(cl,cfg.fast),s=emaArr(cl,cfg.slow),r=rsiArr(cl,cfg.rsi),a=atrArr(hi,lo,cl,cfg.atr);
+  let bal=cfg.balance,open=null,pend=null,dayKey=-1,dayStart=bal;
+  const lotsFor=(b,d)=>{const l=Math.floor((b*cfg.risk/100)/(d*cfg.contract)/0.01+1e-9)*0.01;return Math.round(l*100)/100;};
+  for(let i=0;i<n;i++){
+    const c=cs[i],dk=Math.floor(c.t/864e5);
+    if(dk!==dayKey){dayKey=dk;dayStart=bal;}
+    if(pend&&!open){
+      const dir=pend.dir,entry=c.o+(dir===1?cfg.spread:0),d=pend.atr*cfg.slm,lots=lotsFor(bal,d);
+      if(lots>=0.01)open={dir,entry,sl:entry-dir*d,tp:entry+dir*d*cfg.rr,lots,t:c.t};
+      pend=null;
+    }
+    if(open){
+      let hitSL,hitTP;
+      if(open.dir===1){hitSL=c.l<=open.sl;hitTP=c.h>=open.tp;}
+      else{hitSL=c.h+cfg.spread>=open.sl;hitTP=c.l+cfg.spread<=open.tp;}
+      if(hitSL||hitTP){
+        const px=hitSL?open.sl:open.tp,pnl=(px-open.entry)*open.dir*open.lots*cfg.contract;
+        bal+=pnl;out.trades.push(Object.assign({},open,{exit:px,tx:c.t,pnl,res:hitSL?'SL':'TP'}));open=null;
+      }
+    }
+    out.curve.push(bal);
+    if(i<minBars||open)continue;
+    const nt=c.t+tfMs,dt=new Date(nt),h=dt.getUTCHours(),dow=dt.getUTCDay();
+    const okTime=dow!==0&&dow!==6&&h>=cfg.sh&&h<cfg.eh;
+    const okLoss=bal>=dayStart*(1-cfg.maxd/100);
+    const buy=f[i]>s[i]&&r[i-1]<cfg.buy&&r[i]>=cfg.buy;
+    const sell=f[i]<s[i]&&r[i-1]>cfg.sell&&r[i]<=cfg.sell;
+    if(okTime&&okLoss&&(buy||sell)){
+      const dir=buy?1:-1;
+      if(i<n-1)pend={dir,atr:a[i]};
+      else{const entry=c.c+(dir===1?cfg.spread:0),d=a[i]*cfg.slm;
+        out.signal={dir,t:c.t,entry,sl:entry-dir*d,tp:entry+dir*d*cfg.rr,lots:lotsFor(bal,d)};}
+    }
+  }
+  const L=n-1;
+  out.open=open;out.balance=bal;
+  out.ctx={trend:f[L]>s[L]?'Up':'Down',rsi:r[L],atr:a[L],close:cl[L],t:cs[L].t};
+  return out;
+}
+function stats(sim,start){
+  const t=sim.trades,w=t.filter(x=>x.pnl>0),l=t.filter(x=>x.pnl<=0);
+  const gp=w.reduce((s,x)=>s+x.pnl,0),gl=-l.reduce((s,x)=>s+x.pnl,0);
+  let peak=start,dd=0;for(const b of sim.curve){peak=Math.max(peak,b);dd=Math.max(dd,(peak-b)/peak);}
+  return{n:t.length,win:t.length?w.length/t.length:0,net:sim.balance-start,pf:gl>0?gp/gl:(gp>0?Infinity:0),dd};
+}
+// ENGINE_END
+
+// ---------- demo data (made-up prices, clearly labelled in the UI) ----------
+function synth(n,tfMs){
+  let seed=20261202;const rnd=()=>{seed=(seed*1664525+1013904223)%4294967296;return seed/4294967296;};
+  const g=()=>{let u=0;for(let k=0;k<6;k++)u+=rnd();return(u-3)/0.7071;};
+  const vol=0.0022*Math.sqrt(tfMs/36e5);
+  const last=Math.floor(Date.now()/tfMs)*tfMs-tfMs;
+  let t=last-Math.ceil(n*1.45)*tfMs,price=2650,drift=0;const out=[];
+  for(;t<=last;t+=tfMs){
+    const d=new Date(t).getUTCDay();if(d===0||d===6)continue;
+    drift=0.97*drift+g()*vol*0.15;const ret=drift+g()*vol,o=price,c=o*(1+ret);
+    out.push({t,o,c,h:Math.max(o,c)*(1+Math.abs(g())*vol*0.4),l:Math.min(o,c)*(1-Math.abs(g())*vol*0.4)});price=c;
+  }
+  return out.slice(-n);
+}
+
+// ---------- app ----------
+const DEF={key:'',tf:'1h',balance:10000,risk:1,fast:50,slow:200,rsi:14,buy:40,sell:60,atr:14,slm:1.5,rr:2,sh:8,eh:20,spread:0.3,maxd:3,contract:100};
+const TF_MS={'15min':9e5,'30min':18e5,'1h':36e5,'4h':144e5};
+const FIELDS=[['balance','Start balance ($)'],['risk','Risk per trade (%)'],['fast','Fast EMA'],['slow','Slow EMA'],['rsi','RSI period'],['buy','RSI buy level'],['sell','RSI sell level'],['atr','ATR period'],['slm','SL = ATR ×'],['rr','Reward : risk'],['sh','Start hour (UTC)'],['eh','End hour (UTC)'],['spread','Spread ($)'],['maxd','Daily loss limit (%)'],['contract','Oz per 1.00 lot']];
+let cfg=Object.assign({},DEF,(()=>{try{return JSON.parse(store.get('xaucfg')||'{}')}catch(e){return {}}})());
+let candles=[],demo=true,fetchErr='',lastFetch=0;
+const $=id=>document.getElementById(id);
+const money=x=>(x<0?'-':'')+'$'+Math.abs(x).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const px=x=>x.toFixed(2);
+const when=t=>new Date(t).toISOString().slice(5,16).replace('T',' ')+' UTC';
+
+function buildForm(){
+  let h='<div style="grid-column:1/-1"><label>Twelve Data API key (optional)</label><input id="f_key" type="password" autocomplete="off" value="'+cfg.key+'"></div>';
+  h+='<div><label>Timeframe</label><select id="f_tf">'+Object.keys(TF_MS).map(k=>'<option'+(k===cfg.tf?' selected':'')+'>'+k+'</option>').join('')+'</select></div>';
+  for(const[k,l]of FIELDS)h+='<div><label>'+l+'</label><input id="f_'+k+'" type="number" step="any" value="'+cfg[k]+'"></div>';
+  $('form').innerHTML=h;
+}
+$('save').onclick=()=>{
+  const n={key:$('f_key').value.trim(),tf:$('f_tf').value};
+  for(const[k]of FIELDS){const v=parseFloat($('f_'+k).value);n[k]=isFinite(v)?v:DEF[k];}
+  n.fast=Math.max(2,Math.round(n.fast));n.slow=Math.max(n.fast+1,Math.round(n.slow));
+  cfg=Object.assign({},DEF,n);store.set('xaucfg',JSON.stringify(cfg));lastFetch=0;load();
+};
+$('refresh').onclick=()=>load();
+$('alerts').onclick=async()=>{
+  if(!('Notification' in window)){alert('Notifications are not supported in this browser.');return;}
+  const p=await Notification.requestPermission();alert(p==='granted'?'Alerts on. They only fire while this page is open.':'Alerts not allowed.');
+};
+
+async function load(){
+  const tfMs=TF_MS[cfg.tf];
+  fetchErr='';
+  if(cfg.key){
+    try{
+      const u='https://api.twelvedata.com/time_series?symbol=XAU/USD&interval='+cfg.tf+'&outputsize=1500&order=ASC&timezone=UTC&apikey='+encodeURIComponent(cfg.key);
+      const r=await fetch(u);const j=await r.json();
+      if(j.status==='error'||!j.values)throw new Error(j.message||'No data returned');
+      candles=j.values.map(v=>({t:Date.parse(v.datetime.replace(' ','T')+'Z'),o:+v.open,h:+v.high,l:+v.low,c:+v.close}))
+        .filter(c=>c.t+tfMs<=Date.now()&&isFinite(c.c));
+      demo=false;
+    }catch(e){fetchErr='Live data failed: '+e.message+'. Showing demo data.';candles=synth(1000,tfMs);demo=true;}
+  }else{candles=synth(1000,tfMs);demo=true;}
+  lastFetch=Date.now();render();
+}
+
+function render(){
+  const tfMs=TF_MS[cfg.tf],sim=simulate(candles,cfg,tfMs),st=stats(sim,cfg.balance);
+  const lastC=candles[candles.length-1];
+  $('status').textContent=(demo?'DEMO data · ':'Live XAU/USD · ')+cfg.tf+' · last bar '+(lastC?when(lastC.t):'–');
+  let b='';
+  if(demo)b+='<div class="banner warn"><b>Demo mode:</b> prices are made up so you can see how the app works. Add a Twelve Data API key in Settings for real XAU/USD candles.</div>';
+  if(fetchErr)b+='<div class="banner err">'+fetchErr+'</div>';
+  $('banners').innerHTML=b;
+
+  let live='';
+  const cx=sim.ctx;
+  if(sim.open){
+    const o=sim.open,fl=(lastC.c-o.entry)*o.dir*o.lots*cfg.contract;
+    live='<div class="card"><h2>Open paper position</h2><div class="row"><span class="pill '+(o.dir===1?'up':'dn')+'">'+(o.dir===1?'BUY':'SELL')+'</span><b class="big '+(fl>=0?'up':'dn')+'">'+money(fl)+'</b></div>'
+      +'<div class="row"><span>Entry</span><b>'+px(o.entry)+'</b></div><div class="row"><span>Stop loss</span><b>'+px(o.sl)+'</b></div><div class="row"><span>Take profit</span><b>'+px(o.tp)+'</b></div><div class="row"><span>Lots</span><b>'+o.lots.toFixed(2)+'</b></div><div class="sub">Opened '+when(o.t)+'</div></div>';
+  }else if(sim.signal){
+    const s=sim.signal,side=s.dir===1?'BUY':'SELL';
+    live='<div class="card sig '+(s.dir===1?'buy':'sell')+'"><h2>New signal</h2><div class="row"><span class="pill '+(s.dir===1?'up':'dn')+'">'+side+' XAUUSD</span><span class="sub">bar closed '+when(s.t)+'</span></div>'
+      +'<div class="row"><span>Entry (≈ market)</span><b>'+px(s.entry)+'</b></div><div class="row"><span>Stop loss</span><b>'+px(s.sl)+'</b></div><div class="row"><span>Take profit</span><b>'+px(s.tp)+'</b></div><div class="row"><span>Suggested lots</span><b>'+(s.lots>=0.01?s.lots.toFixed(2):'below 0.01 – skip')+'</b></div>'
+      +'<div class="note">Based on the virtual balance and risk % in Settings. Prices on your broker can differ slightly.</div></div>';
+    const key=s.t+'_'+s.dir;
+    if(!demo&&store.get('xaulast')!==key){
+      store.set('xaulast',key);
+      try{if(navigator.vibrate)navigator.vibrate([200,100,200]);if('Notification' in window&&Notification.permission==='granted')new Notification(side+' XAUUSD signal','Entry ≈ '+px(s.entry)+'  SL '+px(s.sl)+'  TP '+px(s.tp));}catch(e){}
+    }
+  }else if(cx){
+    live='<div class="card"><h2>No setup right now</h2><div class="row"><span>Trend (EMA'+cfg.fast+'/'+cfg.slow+')</span><b class="'+(cx.trend==='Up'?'up':'dn')+'">'+cx.trend+'</b></div><div class="row"><span>RSI</span><b>'+cx.rsi.toFixed(1)+'</b></div><div class="row"><span>ATR</span><b>'+cx.atr.toFixed(2)+'</b></div><div class="row"><span>Last close</span><b>'+px(cx.close)+'</b></div><div class="note">Waiting for an RSI pullback in the direction of the trend.</div></div>';
+  }else live='<div class="card"><h2>Not enough data</h2><div class="note">Need more candles than the slow EMA period.</div></div>';
+  $('live').innerHTML=live;
+
+  $('acct').innerHTML=
+    '<div class="row"><span>Balance</span><b class="big">'+money(sim.balance)+'</b></div>'
+    +'<div class="row"><span>Net P&amp;L</span><b class="'+(st.net>=0?'up':'dn')+'">'+money(st.net)+' ('+(st.net/cfg.balance*100).toFixed(1)+'%)</b></div>'
+    +'<div class="row"><span>Trades · win rate</span><b>'+st.n+' · '+(st.win*100).toFixed(0)+'%</b></div>'
+    +'<div class="row"><span>Profit factor</span><b>'+(st.pf===Infinity?'∞':st.pf.toFixed(2))+'</b></div>'
+    +'<div class="row"><span>Max drawdown</span><b>'+(st.dd*100).toFixed(1)+'%</b></div>'
+    +'<div class="sub">Simulated over the last '+candles.length+' candles.</div>';
+
+  const cv=sim.curve,mn=Math.min(...cv),mx=Math.max(...cv),sp=(mx-mn)||1;
+  $('curve').innerHTML='<polyline fill="none" stroke="var(--gold)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="'+cv.map((v,i)=>(i/(cv.length-1)*300).toFixed(1)+','+(66-(v-mn)/sp*62).toFixed(1)).join(' ')+'"/>';
+
+  const tr=sim.trades.slice(-25).reverse();
+  $('trades').innerHTML=tr.length?tr.map(x=>'<div class="t"><div class="row"><span><span class="pill '+(x.dir===1?'up':'dn')+'">'+(x.dir===1?'BUY':'SELL')+'</span> '+x.res+'</span><b class="'+(x.pnl>=0?'up':'dn')+'">'+money(x.pnl)+'</b></div><div class="sub">'+px(x.entry)+' → '+px(x.exit)+' · '+x.lots.toFixed(2)+' lots · '+when(x.t)+'</div></div>').join(''):'<div class="note">No closed trades yet.</div>';
+}
+
+if('serviceWorker' in navigator&&/^https?:/.test(location.protocol)){window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});}
+let deferredInstall=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('install').hidden=false;});
+$('install').onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();try{await deferredInstall.userChoice;}catch(e){}deferredInstall=null;$('install').hidden=true;};
+window.addEventListener('appinstalled',()=>{$('install').hidden=true;});
+buildForm();load();
+setInterval(()=>{if(Date.now()-lastFetch>5*60*1000)load();},30000);
+</script>
+</body>
+</html>
